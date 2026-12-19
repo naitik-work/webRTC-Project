@@ -1,13 +1,31 @@
 // [DASHBOARD-STEP-1] Replace imports & add API constant here
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import axios from 'axios';
+import {io} from 'socket.io-client';
+
+const API= 'http://localhost:5000';
 
 export default function Dashboard() {
   // [DASHBOARD-STEP-2] Replace dummy state with real useState([]) + fetchStreams + useEffect here
-  const [streams, setStreams] = useState([
-    { _id: '123', title: 'Demo Live Stream', streamerName: 'Rahul', peerId: 'demo-peer-id' },
-  ]);
+  const [streams, setStreams] = useState([]);
   const navigate = useNavigate();
+
+  const fetchStreams= async ()=>{
+    try{
+      const res= await axios.get(`${API}/api/streams`);
+      setStreams(res.data);
+    }catch(err){
+      console.error('Failed to fetch streams:', err.message);
+    }
+  }
+
+  useEffect(()=>{
+    fetchStreams();
+    const socket= io(API);
+    socket.on('stream-updated', fetchStreams);
+    return ()=> socket.disconnect();
+  }, [])
 
   return (
     <div className="container">

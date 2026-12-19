@@ -1,6 +1,12 @@
 // [GOLIVE-STEP-1] Replace imports & add API constant here
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import Peer from 'peerjs';
+import {io} from 'socket.io-client';
+import axios from 'axios';
+
+const API= 'http://localhost:5000';
+
 
 export default function GoLive({ user }) {
   const [title, setTitle] = useState('');
@@ -9,20 +15,95 @@ export default function GoLive({ user }) {
   const [viewerCount, setViewerCount] = useState(0);
 
   const videoRef = useRef(null);
-  // [GOLIVE-STEP-2] Add peerRef, socketRef, and mediaStreamRef here
+  
+  const peerRef= useRef(null);
+  const socketRef= useRef(null);
+  const mediaStreamRef= useRef(null);
+
   const navigate = useNavigate();
 
   // [GOLIVE-STEP-3] Replace startBroadcast, endBroadcast, and add cleanup useEffect here
   const startBroadcast = async (e) => {
     e.preventDefault();
-    if (!title.trim()) return;
-    console.log('TODO: Integrate webcam, PeerJS, API & Socket.io', title);
+    if(!title.trim()) return;
+
+    try{
+      setIsStarting(true);
+
+      //1.capture mic and webcam
+      const stream= await navigator.mediaDevices.getUserMedia({
+        video: true,
+        audio: true,
+      });
+      mediaStreamRef.current= stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+      }
+
+      //2. Create PeerJs Instance
+      const peer= new Peer();
+      peerRef.current= peer;
+
+      //3.Save stream in MongoDb once PeerJs assigns peerId
+
+      peer.on('open', async(peerId)=>{
+        try{
+          const res= await axios.post(`${API}/api/streams/start`, {
+            title,
+            streamerName: user,
+            peerId,
+          });
+
+          const newStreamId= res.data._id;
+          setStreamId(newStreamId);
+
+          //4.Register broadcaster in Socket.io &listen for viewer count
+
+          const socket= io(API);
+          socketRef.current= socket;
+          socket.emit('register-broadcaster', newStreamId);
+          socket.on('viewer-count',(count)=> setViewerCount(count));
+        } catch(err){
+          console.error('Backend API Error:', err);
+          alert('Failed to connect to backend server');
+        } finally{
+          setIsStarting(false);
+        }
+        
+      });
+
+      //5. Answer incoming viewer calls with real webcam stream
+
+      peer.on('call', (call)=>{
+        call.answer(stream);
+      });
+    } catch(error){
+      alert('Camera/Mic permission denied.');
+      setIsStarting(false);
+    }
+  
+    
   };
 
   const endBroadcast = () => {
-    console.log('TODO: Integrate end stream API & cleanup');
+    if(streamId){
+      axios.post(`${API}/api/streams/${streamId}/end`).catch((err)=>{
+        console.error('End stream API error:', err);
+      });
+    }
+    mediaStreamRef.current?.getTracks().forEach((track)=> track.stop());
+    peerRef.current?.destroy();
+    socketRef.current?.disconnect();
     navigate('/dashboard');
   };
+
+  useEffect(()=>{
+    return ()=>{
+      mediaStreamRef.current?.getTracks().forEach((track)=> track.stop());
+      peerRef.current?.destroy();
+      socketRef.current?.disconnect();
+    }
+  },[])
 
   return (
     <div className="container">
